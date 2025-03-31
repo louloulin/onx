@@ -1,6 +1,6 @@
 import { PromptProvider } from '@onlook/ai/src/prompt/provider';
 import { chatToolSet } from '@onlook/ai/src/tools';
-import { CLAUDE_MODELS, LLMProvider } from '@onlook/models';
+import { CLAUDE_MODELS, LLMProvider, QWEN_MODELS } from '@onlook/models';
 import {
     ChatSuggestionSchema,
     ChatSummarySchema,
@@ -57,6 +57,27 @@ class LlmManager {
         return LlmManager.instance;
     }
 
+    private get defaultProvider(): LLMProvider {
+        if (import.meta.env.VITE_QWEN_API_KEY) {
+            return LLMProvider.QWEN;
+        }
+        return LLMProvider.ANTHROPIC;
+    }
+
+    private get defaultModel(): CLAUDE_MODELS | QWEN_MODELS {
+        if (this.defaultProvider === LLMProvider.QWEN) {
+            return QWEN_MODELS.PLUS;
+        }
+        return CLAUDE_MODELS.SONNET;
+    }
+
+    private get lightweightModel(): CLAUDE_MODELS | QWEN_MODELS {
+        if (this.defaultProvider === LLMProvider.QWEN) {
+            return QWEN_MODELS.TURBO;
+        }
+        return CLAUDE_MODELS.HAIKU;
+    }
+
     public async stream(
         messages: CoreMessage[],
         requestType: StreamRequestType,
@@ -78,7 +99,7 @@ class LlmManager {
                 } as CoreSystemMessage;
                 messages = [systemMessage, ...messages];
             }
-            const model = await initModel(LLMProvider.ANTHROPIC, CLAUDE_MODELS.SONNET, {
+            const model = await initModel(this.defaultProvider, this.defaultModel, {
                 requestType,
             });
 
@@ -93,10 +114,12 @@ class LlmManager {
                 maxSteps: 10,
                 tools: chatToolSet,
                 maxTokens: 64000,
-                headers: {
-                    'anthropic-beta': 'output-128k-2025-02-19',
-                },
+                headers:
+                    this.defaultProvider === LLMProvider.ANTHROPIC
+                        ? { 'anthropic-beta': 'output-128k-2025-02-19' }
+                        : undefined,
             });
+
             const streamParts: TextStreamPart<ToolSet>[] = [];
             for await (const partialStream of fullStream) {
                 this.emitMessagePart(partialStream);
@@ -172,7 +195,7 @@ class LlmManager {
 
     public async generateSuggestions(messages: CoreMessage[]): Promise<ChatSuggestion[]> {
         try {
-            const model = await initModel(LLMProvider.ANTHROPIC, CLAUDE_MODELS.HAIKU, {
+            const model = await initModel(this.defaultProvider, this.lightweightModel, {
                 requestType: StreamRequestType.SUGGESTIONS,
             });
 
@@ -191,7 +214,7 @@ class LlmManager {
 
     public async generateChatSummary(messages: CoreMessage[]): Promise<string | null> {
         try {
-            const model = await initModel(LLMProvider.ANTHROPIC, CLAUDE_MODELS.HAIKU, {
+            const model = await initModel(this.defaultProvider, this.lightweightModel, {
                 requestType: StreamRequestType.SUMMARY,
             });
 
@@ -203,7 +226,6 @@ class LlmManager {
                 },
             };
 
-            // Transform messages to emphasize they are historical content
             const conversationMessages = messages
                 .filter((msg) => msg.role !== 'tool')
                 .map((msg) => {
@@ -237,7 +259,6 @@ class LlmManager {
                 currentStatus,
             } = object as z.infer<typeof ChatSummarySchema>;
 
-            // Formats the structured object into the desired text format
             const summary = `# Files Discussed
 ${filesDiscussed.join('\n')}
 
