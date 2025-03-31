@@ -49,12 +49,33 @@ const configurePlatformSpecifics = () => {
 
 // Protocol setup
 const setupProtocol = () => {
-    if (process.defaultApp && process.argv.length >= 2) {
-        app.setAsDefaultProtocolClient(APP_SCHEMA, process.execPath, [
-            path.resolve(process.argv[1]),
-        ]);
-    } else {
-        app.setAsDefaultProtocolClient(APP_SCHEMA);
+    try {
+        console.log(`为应用注册协议处理程序: ${APP_SCHEMA}://`);
+
+        if (process.defaultApp && process.argv.length >= 2) {
+            app.setAsDefaultProtocolClient(APP_SCHEMA, process.execPath, [
+                path.resolve(process.argv[1]),
+            ]);
+        } else {
+            app.setAsDefaultProtocolClient(APP_SCHEMA);
+        }
+
+        // 在process.argv中检查是否有协议URL (Windows处理)
+        const protocolUrl = process.argv.find((arg) => arg.startsWith(`${APP_SCHEMA}://`));
+        if (protocolUrl) {
+            console.log('启动时发现协议URL:', protocolUrl);
+
+            // 当应用准备好时处理协议URL
+            app.on('ready', () => {
+                setTimeout(() => {
+                    handleAuthCallback(protocolUrl);
+                }, 1000); // 延迟执行以确保应用已准备好
+            });
+        }
+
+        console.log('协议处理程序设置完成');
+    } catch (error) {
+        console.error('设置协议处理程序时出错:', error);
     }
 };
 
@@ -108,18 +129,29 @@ const setupAppEventListeners = () => {
         }
     });
 
-    app.on('second-instance', (_, commandLine) => {
-        if (mainWindow) {
-            if (mainWindow.isMinimized()) {
-                mainWindow.restore();
-            }
-            mainWindow.focus();
+    if (process.platform === 'win32') {
+        const gotTheLock = app.requestSingleInstanceLock();
+
+        if (!gotTheLock) {
+            app.quit();
+        } else {
+            app.on('second-instance', (e, argv) => {
+                if (mainWindow) {
+                    if (mainWindow.isMinimized()) {
+                        mainWindow.restore();
+                    }
+                    mainWindow.focus();
+
+                    // Windows下处理深层链接
+                    const protocolUrl = argv.find((arg) => arg.startsWith(`${APP_SCHEMA}:`));
+                    if (protocolUrl) {
+                        console.log('Windows: 收到OAuth回调URL:', protocolUrl);
+                        handleAuthCallback(protocolUrl);
+                    }
+                }
+            });
         }
-        const url = commandLine.find((arg) => arg.startsWith(`${APP_SCHEMA}://`));
-        if (url && process.platform !== 'darwin') {
-            handleAuthCallback(url);
-        }
-    });
+    }
 
     app.on('activate', () => {
         BrowserWindow.getAllWindows().length
@@ -129,7 +161,10 @@ const setupAppEventListeners = () => {
 
     app.on('open-url', (event, url) => {
         event.preventDefault();
-        handleAuthCallback(url);
+        console.log('macOS: 收到OAuth回调URL:', url);
+        if (url.startsWith(`${APP_SCHEMA}://auth`)) {
+            handleAuthCallback(url);
+        }
     });
 
     async function cleanUp() {

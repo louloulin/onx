@@ -148,16 +148,43 @@ export class AuthManager {
     }
 
     async signIn(provider: 'github' | 'google') {
+        console.log(
+            `开始${provider}登录流程，Supabase状态:`,
+            this.isAuthEnabled ? '启用' : '未启用',
+        );
+
         if (this.isAuthEnabled && supabase) {
-            await supabase.auth.signInWithOAuth({
-                provider,
-                options: {
-                    redirectTo: window.location.origin,
-                },
-            });
+            try {
+                console.log(`使用Supabase OAuth进行${provider}登录`);
+                const { data, error } = await supabase.auth.signInWithOAuth({
+                    provider,
+                    options: {
+                        redirectTo: window.location.origin,
+                        scopes: provider === 'github' ? 'user:email' : 'email profile',
+                    },
+                });
+
+                if (error) {
+                    console.error(`Supabase ${provider}登录错误:`, error);
+                    throw error;
+                }
+
+                if (data) {
+                    console.log(`Supabase OAuth返回数据:`, data);
+                }
+            } catch (error) {
+                console.error(`Supabase ${provider}登录异常:`, error);
+                throw error;
+            }
         } else {
             // Fallback to electron IPC
-            await invokeMainChannel(MainChannels.SIGN_IN, { provider });
+            console.log(`使用Electron IPC进行${provider}登录`);
+            try {
+                await invokeMainChannel(MainChannels.SIGN_IN, { provider });
+            } catch (error) {
+                console.error(`Electron IPC ${provider}登录错误:`, error);
+                throw error;
+            }
         }
     }
 

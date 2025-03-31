@@ -115,39 +115,67 @@ export async function signIn(provider: 'github' | 'google') {
 }
 
 export async function handleAuthCallback(url: string) {
+    console.log('处理认证回调URL:', url);
+
     if (!url.startsWith(APP_SCHEMA + '://auth')) {
+        console.warn('收到的URL不是有效的认证回调:', url);
         return;
     }
 
     if (!supabase) {
+        console.error('Supabase客户端未初始化');
         throw new Error('No backend connected');
     }
 
-    // Extract auth tokens from callback URL
-    const authTokens = getTokenFromCallbackUrl(url);
-    PersistentStorage.AUTH_TOKENS.replace(authTokens);
+    try {
+        console.log('从URL提取认证令牌');
+        // Extract auth tokens from callback URL
+        const authTokens = getTokenFromCallbackUrl(url);
+        console.log('成功提取令牌:', {
+            accessToken: authTokens.accessToken ? '已设置' : '未设置',
+            refreshToken: authTokens.refreshToken ? '已设置' : '未设置',
+        });
 
-    // Set the session in Supabase
-    const { data, error } = await supabase.auth.setSession({
-        access_token: authTokens.accessToken,
-        refresh_token: authTokens.refreshToken,
-    });
+        PersistentStorage.AUTH_TOKENS.replace(authTokens);
+        console.log('令牌已存储到持久化存储');
 
-    if (error) {
-        console.error('Failed to set session:', error);
+        // Set the session in Supabase
+        console.log('在Supabase中设置会话');
+        const { data, error } = await supabase.auth.setSession({
+            access_token: authTokens.accessToken,
+            refresh_token: authTokens.refreshToken,
+        });
+
+        if (error) {
+            console.error('设置会话失败:', error);
+            throw error;
+        }
+
+        if (!data.user) {
+            console.error('未找到用户数据');
+            throw new Error('No user found');
+        }
+
+        console.log('认证成功, 用户ID:', data.user.id);
+        const userMetadata = getUserMetadata(data.user);
+        PersistentStorage.USER_METADATA.replace(userMetadata);
+        console.log('用户元数据已存储');
+
+        analytics.identify(userMetadata);
+
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+            console.log('发送登录成功事件到渲染进程');
+            emitSignInEvent();
+        } else {
+            console.warn('主窗口不可用，无法发送登录成功事件');
+        }
+
+        listenForSessionChanges(supabase);
+        console.log('认证回调处理完成');
+    } catch (error) {
+        console.error('处理认证回调时出错:', error);
         throw error;
     }
-
-    if (!data.user) {
-        throw new Error('No user found');
-    }
-
-    const userMetadata = getUserMetadata(data.user);
-    PersistentStorage.USER_METADATA.replace(userMetadata);
-
-    analytics.identify(userMetadata);
-    emitSignInEvent();
-    listenForSessionChanges(supabase);
 }
 
 function emitSignInEvent() {

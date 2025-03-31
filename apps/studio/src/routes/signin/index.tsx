@@ -6,6 +6,7 @@ import { Alert, AlertDescription, AlertTitle } from '@onlook/ui/alert';
 import { Button } from '@onlook/ui/button';
 import { Icons } from '@onlook/ui/icons';
 import { cn } from '@onlook/ui/utils';
+import { checkAuthSession } from '@onlook/supabase/clients';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +23,28 @@ export const SignIn = observer(() => {
     const [lastSignInMethod, setLastSignInMethod] = useState<SignInMethod | null>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [loginError, setLoginError] = useState<string | null>(null);
+    const [authStatus, setAuthStatus] = useState<string>('正在检查认证状态...');
+    const [debugInfo, setDebugInfo] = useState<string>('');
+
+    useEffect(() => {
+        // 页面加载时检查认证状态
+        const checkAuth = async () => {
+            try {
+                const session = await checkAuthSession();
+                setAuthStatus(session ? '已通过Supabase认证' : '未认证');
+                setDebugInfo(
+                    `Supabase状态: ${authManager.isAuthEnabled ? '启用' : '未启用'}, 会话: ${session ? '存在' : '不存在'}`,
+                );
+                console.log('认证状态检查:', authStatus);
+            } catch (error) {
+                console.error('认证状态检查失败:', error);
+                setAuthStatus('认证状态检查失败');
+                setDebugInfo(`错误: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        };
+
+        checkAuth();
+    }, []);
 
     useEffect(() => {
         if (userManager.settings && userManager.settings.settings?.signInMethod) {
@@ -33,19 +56,27 @@ export const SignIn = observer(() => {
         // 如果已经认证，重置加载状态
         if (authManager.authenticated) {
             setIsLoading(false);
+            setAuthStatus('已认证');
+            console.log('用户已认证:', authManager.userMetadata);
         }
     }, [authManager.authenticated]);
 
     const handleLogin = async (method: SignInMethod) => {
         setIsLoading(true);
         setLoginError(null);
+        setAuthStatus(`正在使用${method}登录...`);
+        console.log(`开始${method}登录流程`);
 
         try {
+            console.log(`调用authManager.signIn(${method})`);
             await authManager.signIn(method);
+            console.log(`${method}登录API调用成功`);
             userManager.settings.update({ signInMethod: method });
+            setAuthStatus('登录请求已发送，等待回调...');
         } catch (error) {
             console.error('登录失败:', error);
-            setLoginError('登录失败，请稍后重试');
+            setLoginError(`登录失败: ${error instanceof Error ? error.message : String(error)}`);
+            setAuthStatus('登录失败');
             setIsLoading(false);
         }
     };
@@ -85,6 +116,16 @@ export const SignIn = observer(() => {
                                 Supabase未启用，将使用应用内授权
                             </p>
                         )}
+                        <div className="text-foreground-onlook text-xs bg-gray-50 dark:bg-gray-900 p-2 rounded border border-gray-200 dark:border-gray-700">
+                            <p>认证状态: {authStatus}</p>
+                            {debugInfo && <p className="mt-1 font-mono">{debugInfo}</p>}
+                            {authManager.userMetadata && (
+                                <div className="mt-1">
+                                    <p>用户ID: {authManager.userMetadata.id}</p>
+                                    <p>邮箱: {authManager.userMetadata.email}</p>
+                                </div>
+                            )}
+                        </div>
                     </div>
                     {loginError && (
                         <Alert variant="destructive">
