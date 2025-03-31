@@ -89,37 +89,18 @@ async function getQwenProvider(
                     // 构建API请求URL
                     const url =
                         config.baseURL ||
-                        'https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation';
+                        'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions';
 
-                    // 构建请求体
+                    // 构建请求体 - 使用兼容模式的OpenAI格式
                     const requestBody = {
                         model: model,
-                        input: {
-                            messages: options.messages.map((msg: CoreMessage) => ({
-                                role: msg.role,
-                                content: Array.isArray(msg.content)
-                                    ? msg.content.map((part: any) => {
-                                          if (part.type === 'text') {
-                                              return { type: 'text', text: part.text };
-                                          } else {
-                                              // Qwen API可能需要不同的图像格式，这里假设使用base64
-                                              return {
-                                                  type: 'image',
-                                                  image: part.image,
-                                              };
-                                          }
-                                      })
-                                    : msg.content,
-                            })),
-                        },
-                        parameters: {
-                            temperature: options.temperature || 0.7,
-                            stream: options.stream ? true : false,
-                        },
+                        messages: options.inputs?.messages || [],
+                        temperature: options.temperature || 0.7,
+                        stream: !!options.streaming,
                     };
 
                     try {
-                        if (options.stream) {
+                        if (options.streaming) {
                             // 处理流式响应
                             const response = await fetch(url, {
                                 method: 'POST',
@@ -140,57 +121,57 @@ async function getQwenProvider(
                             const reader = response.body.getReader();
                             const decoder = new TextDecoder();
 
-                            // 返回异步迭代器
-                            const stream = {
-                                async *[Symbol.asyncIterator]() {
-                                    let buffer = '';
+                            let fullContent = '';
 
-                                    while (true) {
-                                        const { done, value } = await reader.read();
-                                        if (done) {
-                                            break;
-                                        }
+                            // 处理流式数据
+                            (async () => {
+                                let buffer = '';
 
-                                        buffer += decoder.decode(value, { stream: true });
+                                while (true) {
+                                    const { done, value } = await reader.read();
+                                    if (done) {
+                                        break;
+                                    }
 
-                                        // 处理SSE格式响应
-                                        const lines = buffer.split('\n');
-                                        buffer = lines.pop() || '';
+                                    buffer += decoder.decode(value, { stream: true });
 
-                                        for (const line of lines) {
-                                            if (
-                                                line.startsWith('data: ') &&
-                                                line !== 'data: [DONE]'
-                                            ) {
-                                                try {
-                                                    const data = JSON.parse(line.slice(6));
+                                    // 处理SSE格式响应
+                                    const lines = buffer.split('\n');
+                                    buffer = lines.pop() || '';
 
-                                                    // 提取生成的文本
-                                                    const content =
-                                                        data.output?.text ||
-                                                        data.choices?.[0]?.delta?.content ||
-                                                        '';
+                                    for (const line of lines) {
+                                        if (line.startsWith('data: ') && line !== 'data: [DONE]') {
+                                            try {
+                                                const data = JSON.parse(line.slice(6));
 
-                                                    if (content) {
-                                                        yield {
-                                                            type: 'text' as const,
-                                                            text: content,
-                                                        };
-                                                    }
-                                                } catch (e) {
-                                                    console.error('Error parsing SSE message:', e);
+                                                // 提取生成的文本 (兼容模式返回格式)
+                                                const content =
+                                                    data.choices?.[0]?.delta?.content || '';
+
+                                                if (content && options.onTokenStream) {
+                                                    fullContent += content;
+                                                    options.onTokenStream({
+                                                        type: 'text',
+                                                        text: content,
+                                                    });
                                                 }
+                                            } catch (e) {
+                                                console.error('Error parsing SSE message:', e);
                                             }
                                         }
                                     }
-                                },
-                            };
+                                }
+                            })();
 
+                            // 立即返回结果，实际内容通过回调提供
                             return {
                                 text: '',
-                                stream,
-                                finishReason: null,
-                                usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+                                finishReason: 'stop',
+                                usage: {
+                                    promptTokens: 0,
+                                    completionTokens: 0,
+                                    totalTokens: 0,
+                                },
                                 rawCall: requestBody,
                             };
                         } else {
@@ -208,19 +189,16 @@ async function getQwenProvider(
 
                             const data = await response.json();
 
-                            // 提取生成的文本
-                            const generatedText =
-                                data.output?.text || data.choices?.[0]?.message?.content || '';
+                            // 提取生成的文本 (兼容模式返回格式)
+                            const generatedText = data.choices?.[0]?.message?.content || '';
 
                             return {
                                 text: generatedText,
                                 finishReason: data.choices?.[0]?.finish_reason || 'stop',
                                 usage: {
-                                    promptTokens: data.usage?.input_tokens || 0,
-                                    completionTokens: data.usage?.output_tokens || 0,
-                                    totalTokens:
-                                        (data.usage?.input_tokens || 0) +
-                                        (data.usage?.output_tokens || 0),
+                                    promptTokens: data.usage?.prompt_tokens || 0,
+                                    completionTokens: data.usage?.completion_tokens || 0,
+                                    totalTokens: data.usage?.total_tokens || 0,
                                 },
                                 rawCall: requestBody,
                             };

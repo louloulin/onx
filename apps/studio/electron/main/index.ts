@@ -145,7 +145,6 @@ const setupAppEventListeners = () => {
                     // Windows下处理深层链接
                     const protocolUrl = argv.find((arg) => arg.startsWith(`${APP_SCHEMA}:`));
                     if (protocolUrl) {
-                        console.log('Windows: 收到OAuth回调URL:', protocolUrl);
                         handleAuthCallback(protocolUrl);
                     }
                 }
@@ -161,7 +160,6 @@ const setupAppEventListeners = () => {
 
     app.on('open-url', (event, url) => {
         event.preventDefault();
-        console.log('macOS: 收到OAuth回调URL:', url);
         if (url.startsWith(`${APP_SCHEMA}://auth`)) {
             handleAuthCallback(url);
         }
@@ -182,7 +180,7 @@ const setupAppEventListeners = () => {
                 timeoutPromise,
             ]);
         } catch (error) {
-            console.error('Cleanup failed or timed out:', error);
+            // 避免在清理过程中记录错误，防止EPIPE错误
         }
     }
 
@@ -192,7 +190,8 @@ const setupAppEventListeners = () => {
             event.preventDefault();
             cleanUp()
                 .catch((error) => {
-                    console.error('Cleanup failed:', error);
+                    // 避免在应用退出时记录错误，可能导致EPIPE
+                    // console.error('Cleanup failed:', error);
                     app.quit();
                 })
                 .finally(() => {
@@ -203,7 +202,14 @@ const setupAppEventListeners = () => {
     });
 
     app.on('quit', () => {
-        sendAnalytics('quit app');
+        try {
+            // 安全地发送分析数据，避免在标准输出关闭后写入
+            if (process.stdout.writable) {
+                sendAnalytics('quit app');
+            }
+        } catch (error) {
+            // 静默处理任何错误
+        }
     });
 };
 

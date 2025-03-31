@@ -39,17 +39,10 @@ export async function stopAuthAutoRefresh() {
         if (mainWindow && !mainWindow.isDestroyed()) {
             await supabase.auth.stopAutoRefresh();
             isAutoRefreshEnabled = false;
-
-            // 确保窗口未被销毁时才记录日志
-            if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-                console.log('Stopped auto-refresh for auth session');
-            }
         }
     } catch (error) {
-        // 确保窗口未被销毁时才记录错误
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-            console.error('Failed to stop auto-refresh:', error);
-        }
+        // 避免在可能的窗口关闭情况下记录错误
+        // 错误处理在此保持静默，避免任何可能的写入错误
     }
 }
 
@@ -67,9 +60,7 @@ export function setupAuthAutoRefresh() {
             startAuthAutoRefresh();
         }
     } catch (error) {
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-            console.error('Error setting up auth auto refresh:', error);
-        }
+        // 移除在窗口可能关闭时的错误记录，避免EPIPE错误
     }
 }
 
@@ -83,9 +74,7 @@ export function cleanupAuthAutoRefresh() {
         mainWindow.removeListener('blur', stopAuthAutoRefresh);
         stopAuthAutoRefresh();
     } catch (error) {
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-            console.error('Error cleaning up auth auto refresh:', error);
-        }
+        // 移除在窗口可能关闭时的错误记录，避免EPIPE错误
     }
 }
 
