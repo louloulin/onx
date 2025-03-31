@@ -2,8 +2,10 @@ import { useAuthManager, useUserManager } from '@/components/Context';
 import { Dunes } from '@/components/ui/dunes';
 import { invokeMainChannel } from '@/lib/utils';
 import { MainChannels } from '@onlook/models/constants';
+import { Alert, AlertDescription, AlertTitle } from '@onlook/ui/alert';
 import { Button } from '@onlook/ui/button';
 import { Icons } from '@onlook/ui/icons';
+import { cn } from '@onlook/ui/utils';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +20,8 @@ export const SignIn = observer(() => {
     const authManager = useAuthManager();
     const userManager = useUserManager();
     const [lastSignInMethod, setLastSignInMethod] = useState<SignInMethod | null>(null);
+    const [isLoading, setIsLoading] = useState(false);
+    const [loginError, setLoginError] = useState<string | null>(null);
 
     useEffect(() => {
         if (userManager.settings && userManager.settings.settings?.signInMethod) {
@@ -25,9 +29,25 @@ export const SignIn = observer(() => {
         }
     }, [authManager.authenticated]);
 
-    const handleLogin = (method: SignInMethod) => {
-        authManager.signIn(method);
-        userManager.settings.update({ signInMethod: method });
+    useEffect(() => {
+        // 如果已经认证，重置加载状态
+        if (authManager.authenticated) {
+            setIsLoading(false);
+        }
+    }, [authManager.authenticated]);
+
+    const handleLogin = async (method: SignInMethod) => {
+        setIsLoading(true);
+        setLoginError(null);
+
+        try {
+            await authManager.signIn(method);
+            userManager.settings.update({ signInMethod: method });
+        } catch (error) {
+            console.error('登录失败:', error);
+            setLoginError('登录失败，请稍后重试');
+            setIsLoading(false);
+        }
     };
 
     function openExternalLink(url: string) {
@@ -39,6 +59,11 @@ export const SignIn = observer(() => {
             <div className="flex flex-col justify-between w-full h-full max-w-xl p-16 space-y-8 overflow-auto">
                 <div className="flex items-center space-x-2">
                     <Icons.OnlookTextLogo viewBox="0 0 139 17" />
+                    {authManager.isAuthEnabled && (
+                        <span className="text-xs font-medium bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full dark:bg-blue-900 dark:text-blue-200">
+                            Supabase
+                        </span>
+                    )}
                 </div>
                 <div className="space-y-8">
                     <div className="space-y-2 uppercase rounded-full p-1 px-2 w-auto inline-block text-micro border-[0.5px] text-blue-400 border-blue-400">
@@ -51,15 +76,35 @@ export const SignIn = observer(() => {
                         <p className="text-foreground-onlook text-regular">
                             {t('welcome.description')}
                         </p>
+                        {authManager.isAuthEnabled ? (
+                            <p className="text-foreground-onlook text-sm bg-green-50 dark:bg-green-950 p-2 rounded border border-green-200 dark:border-green-800">
+                                使用Supabase进行安全授权，包括用户验证和权限管理
+                            </p>
+                        ) : (
+                            <p className="text-foreground-onlook text-sm bg-yellow-50 dark:bg-yellow-950 p-2 rounded border border-yellow-200 dark:border-yellow-800">
+                                Supabase未启用，将使用应用内授权
+                            </p>
+                        )}
                     </div>
+                    {loginError && (
+                        <Alert variant="destructive">
+                            <AlertTitle>登录失败</AlertTitle>
+                            <AlertDescription>{loginError}</AlertDescription>
+                        </Alert>
+                    )}
                     <div className="space-x-2 flex flex-row">
                         <div className="flex flex-col items-center w-full">
                             <Button
                                 variant="outline"
                                 className={`w-full text-active text-small ${lastSignInMethod === SignInMethod.GITHUB ? 'bg-teal-100 dark:bg-teal-950 border-teal-300 dark:border-teal-700 text-teal-900 dark:text-teal-100 text-small hover:bg-teal-200/50 dark:hover:bg-teal-800 hover:border-teal-500/70 dark:hover:border-teal-500' : 'bg-background-onlook'}`}
                                 onClick={() => handleLogin(SignInMethod.GITHUB)}
+                                disabled={isLoading}
                             >
-                                <Icons.GitHubLogo className="w-4 h-4 mr-2" />{' '}
+                                {isLoading && lastSignInMethod === SignInMethod.GITHUB ? (
+                                    <Icons.Spinner className="w-4 h-4 mr-2 animate-spin" />
+                                ) : (
+                                    <Icons.GitHubLogo className="w-4 h-4 mr-2" />
+                                )}{' '}
                                 {t('welcome.login.github')}
                             </Button>
                             {lastSignInMethod === SignInMethod.GITHUB && (
@@ -73,8 +118,16 @@ export const SignIn = observer(() => {
                                 variant="outline"
                                 className={`w-full text-active text-small ${lastSignInMethod === SignInMethod.GOOGLE ? 'bg-teal-100 dark:bg-teal-950 border-teal-300 dark:border-teal-700 text-teal-900 dark:text-teal-100 text-small hover:bg-teal-200/50 dark:hover:bg-teal-800 hover:border-teal-500/70 dark:hover:border-teal-500' : 'bg-background-onlook'}`}
                                 onClick={() => handleLogin(SignInMethod.GOOGLE)}
+                                disabled={isLoading}
                             >
-                                <Icons.GoogleLogo viewBox="0 0 24 24" className="w-4 h-4 mr-2" />
+                                {isLoading && lastSignInMethod === SignInMethod.GOOGLE ? (
+                                    <Icons.Spinner className="w-4 h-4 mr-2 animate-spin" />
+                                ) : (
+                                    <Icons.GoogleLogo
+                                        viewBox="0 0 24 24"
+                                        className="w-4 h-4 mr-2"
+                                    />
+                                )}{' '}
                                 {t('welcome.login.google')}
                             </Button>
                             {lastSignInMethod === SignInMethod.GOOGLE && (
@@ -103,6 +156,11 @@ export const SignIn = observer(() => {
                 </div>
                 <div className="flex flex-row space-x-1 text-small text-gray-600">
                     <p>{t('welcome.version', { version: window.env.APP_VERSION })}</p>
+                    {authManager.authenticated && (
+                        <p className="ml-2 bg-green-100 text-green-800 px-2 py-0.5 rounded-full dark:bg-green-900 dark:text-green-200 text-xs">
+                            已登录
+                        </p>
+                    )}
                 </div>
             </div>
             <Dunes />

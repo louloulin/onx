@@ -72,6 +72,7 @@ export enum MainChannels {
     GET_USER_METADATA = 'get-user-metadata',
     UPDATE_USER_METADATA = 'update-user-metadata',
     IS_USER_SIGNED_IN = 'is-user-signed-in',
+    GET_AUTH_TOKENS = 'get-auth-tokens',
 
     // Storage
     GET_USER_SETTINGS = 'get-user-settings',

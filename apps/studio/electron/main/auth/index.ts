@@ -36,36 +36,57 @@ export async function stopAuthAutoRefresh() {
     }
 
     try {
-        await supabase.auth.stopAutoRefresh();
-        isAutoRefreshEnabled = false;
-        console.log('Stopped auto-refresh for auth session');
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            await supabase.auth.stopAutoRefresh();
+            isAutoRefreshEnabled = false;
+
+            // 确保窗口未被销毁时才记录日志
+            if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+                console.log('Stopped auto-refresh for auth session');
+            }
+        }
     } catch (error) {
-        console.error('Failed to stop auto-refresh:', error);
+        // 确保窗口未被销毁时才记录错误
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+            console.error('Failed to stop auto-refresh:', error);
+        }
     }
 }
 
 export function setupAuthAutoRefresh() {
-    if (!mainWindow) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
         return;
     }
 
-    cleanupAuthAutoRefresh();
-    mainWindow.on('focus', startAuthAutoRefresh);
-    mainWindow.on('blur', stopAuthAutoRefresh);
+    try {
+        cleanupAuthAutoRefresh();
+        mainWindow.on('focus', startAuthAutoRefresh);
+        mainWindow.on('blur', stopAuthAutoRefresh);
 
-    if (mainWindow.isFocused()) {
-        startAuthAutoRefresh();
+        if (mainWindow.isFocused()) {
+            startAuthAutoRefresh();
+        }
+    } catch (error) {
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+            console.error('Error setting up auth auto refresh:', error);
+        }
     }
 }
 
 export function cleanupAuthAutoRefresh() {
-    if (!mainWindow) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
         return;
     }
 
-    mainWindow.removeListener('focus', startAuthAutoRefresh);
-    mainWindow.removeListener('blur', stopAuthAutoRefresh);
-    stopAuthAutoRefresh();
+    try {
+        mainWindow.removeListener('focus', startAuthAutoRefresh);
+        mainWindow.removeListener('blur', stopAuthAutoRefresh);
+        stopAuthAutoRefresh();
+    } catch (error) {
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+            console.error('Error cleaning up auth auto refresh:', error);
+        }
+    }
 }
 
 export async function signIn(provider: 'github' | 'google') {
@@ -73,7 +94,8 @@ export async function signIn(provider: 'github' | 'google') {
         throw new Error('No backend connected');
     }
 
-    supabase.auth.signOut();
+    // Sign out any existing session
+    await signOut();
 
     const { data, error } = await supabase.auth.signInWithOAuth({
         provider,
@@ -97,27 +119,30 @@ export async function handleAuthCallback(url: string) {
         return;
     }
 
-    const authTokens = getTokenFromCallbackUrl(url);
-    PersistentStorage.AUTH_TOKENS.replace(authTokens);
-
     if (!supabase) {
         throw new Error('No backend connected');
     }
 
-    const {
-        data: { user },
-        error,
-    } = await supabase.auth.getUser(authTokens.accessToken);
+    // Extract auth tokens from callback URL
+    const authTokens = getTokenFromCallbackUrl(url);
+    PersistentStorage.AUTH_TOKENS.replace(authTokens);
+
+    // Set the session in Supabase
+    const { data, error } = await supabase.auth.setSession({
+        access_token: authTokens.accessToken,
+        refresh_token: authTokens.refreshToken,
+    });
 
     if (error) {
+        console.error('Failed to set session:', error);
         throw error;
     }
 
-    if (!user) {
+    if (!data.user) {
         throw new Error('No user found');
     }
 
-    const userMetadata = getUserMetadata(user);
+    const userMetadata = getUserMetadata(data.user);
     PersistentStorage.USER_METADATA.replace(userMetadata);
 
     analytics.identify(userMetadata);
@@ -160,28 +185,43 @@ function getUserMetadata(user: User): UserMetadata {
         name: user.user_metadata.full_name,
         avatarUrl: user.user_metadata.avatar_url,
     };
+
+    // 添加角色和权限信息
+    if (user.user_metadata.role) {
+        userMetadata.role = user.user_metadata.role;
+    }
+
+    if (user.user_metadata.permissions) {
+        userMetadata.permissions = user.user_metadata.permissions;
+    }
+
     return userMetadata;
 }
 
+// Gets current session or attempts to refresh if expired
 export async function getRefreshedAuthTokens(): Promise<AuthTokens> {
     if (!supabase) {
         throw new Error('No backend connected');
     }
 
+    // Check if we have a current session
     const {
         data: { session: currentSession },
     } = await supabase.auth.getSession();
+
     if (currentSession) {
         const authTokens = getAuthTokensFromSession(currentSession);
         PersistentStorage.AUTH_TOKENS.replace(authTokens);
         return authTokens;
     }
 
+    // Try to refresh with stored tokens
     const authTokens = PersistentStorage.AUTH_TOKENS.read();
     if (!authTokens) {
         throw new Error('No auth tokens found');
     }
 
+    // Set the session with stored tokens to attempt refresh
     const {
         data: { session: refreshedSession },
         error,
@@ -196,7 +236,7 @@ export async function getRefreshedAuthTokens(): Promise<AuthTokens> {
 
     const refreshedAuthTokens = getAuthTokensFromSession(refreshedSession);
 
-    // Save the refreshed auth tokens to the persistent storage
+    // Save the refreshed auth tokens
     PersistentStorage.AUTH_TOKENS.replace(refreshedAuthTokens);
     return refreshedAuthTokens;
 }
@@ -217,7 +257,10 @@ export async function signOut() {
     sendAnalytics('sign out');
     analytics.signOut();
 
-    await supabase?.auth.signOut();
+    if (supabase) {
+        await supabase.auth.signOut();
+    }
+
     PersistentStorage.USER_METADATA.clear();
     PersistentStorage.AUTH_TOKENS.clear();
     mainWindow?.webContents.send(MainChannels.USER_SIGNED_OUT);
@@ -233,7 +276,15 @@ function listenForSessionChanges(supabase: SupabaseClient) {
     const {
         data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
-        if (session) {
+        if (event === 'SIGNED_IN' && session) {
+            const authTokens = getAuthTokensFromSession(session);
+            PersistentStorage.AUTH_TOKENS.replace(authTokens);
+            emitSignInEvent();
+        } else if (event === 'SIGNED_OUT') {
+            PersistentStorage.AUTH_TOKENS.clear();
+            PersistentStorage.USER_METADATA.clear();
+            mainWindow?.webContents.send(MainChannels.USER_SIGNED_OUT);
+        } else if (event === 'TOKEN_REFRESHED' && session) {
             const authTokens = getAuthTokensFromSession(session);
             PersistentStorage.AUTH_TOKENS.replace(authTokens);
         }

@@ -34,6 +34,10 @@ export interface UserMetadata {
     email?: string;
     avatarUrl?: string;
     plan?: string;
+    role?: 'admin' | 'user' | 'guest';
+    permissions?: string[];
+    organizationId?: string;
+    organizationRole?: 'owner' | 'write' | 'read';
 }
 
 export interface AuthTokens {
