@@ -12,6 +12,24 @@ export class AuthManager {
 
     constructor() {
         makeAutoObservable(this);
+
+        // 开发模式下使用模拟用户数据
+        if (process.env.NODE_ENV === 'development') {
+            console.log('开发模式：使用模拟用户数据');
+            this.authenticated = true;
+            this.userMetadata = {
+                id: 'dev-user-123',
+                email: 'dev@example.com',
+                name: '开发测试用户',
+                avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4',
+                role: 'admin',
+                organizationId: 'dev-org-123',
+                organizationRole: 'owner',
+                permissions: ['*'], // 所有权限
+            };
+            return;
+        }
+
         this.fetchUserMetadata();
         this.listenForAuthEvents();
 
@@ -135,11 +153,20 @@ export class AuthManager {
 
     // 检查用户是否有特定权限
     hasPermission(permission: string): boolean {
+        // 开发模式下跳过权限检查
+        if (process.env.NODE_ENV === 'development') {
+            return true;
+        }
         return hasPermission(this.userMetadata, permission);
     }
 
     // 检查用户是否有特定组织角色
     hasOrganizationRole(role: 'owner' | 'write' | 'read'): boolean {
+        // 开发模式下跳过角色检查
+        if (process.env.NODE_ENV === 'development') {
+            return true;
+        }
+
         if (!this.authenticated || !this.userMetadata || !this.userMetadata.organizationId) {
             return false;
         }
