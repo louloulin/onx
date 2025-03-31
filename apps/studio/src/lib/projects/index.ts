@@ -31,35 +31,7 @@ export class ProjectsManager {
     constructor() {
         makeAutoObservable(this);
         this.createManager = new CreateManager(this);
-
-        // 开发模式下添加测试项目
-        if (process.env.NODE_ENV === 'development') {
-            console.log('开发模式：添加测试项目');
-            this._projects = [
-                {
-                    id: 'dev-project-123',
-                    name: '测试项目',
-                    url: 'http://localhost:3000',
-                    folderPath: '/tmp/test-project',
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString(),
-                    commands: {
-                        install: 'npm install',
-                        run: 'npm run dev',
-                        build: 'npm run build',
-                    },
-                    previewImg: null,
-                    settings: null,
-                    domains: {
-                        base: null,
-                        custom: null,
-                    },
-                },
-            ];
-            // 不设置为当前项目，这样可以进入项目列表页面
-        } else {
-            this.restoreProjects();
-        }
+        this.restoreProjects();
     }
 
     get create() {

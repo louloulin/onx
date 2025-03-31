@@ -5,13 +5,37 @@ import * as Mixpanel from 'mixpanel';
 import { nanoid } from 'nanoid/non-secure';
 import { PersistentStorage } from '../storage';
 
+// 判断是否为开发环境
+const isDev = process.env.NODE_ENV === 'development';
+
 export function sendAnalytics(event: string, data?: Record<string, any>) {
     ipcMain.emit(MainChannels.SEND_ANALYTICS, '', { event, data });
 }
 
+// 开发环境下的模拟 Mixpanel 客户端
+const mockMixpanelClient = {
+    track: (event: string, data: any, callback?: () => void) => {
+        console.log(`[DEV] Mixpanel track:`, event, data);
+        if (callback) {
+            callback();
+        }
+        return true;
+    },
+    alias: (userId: string, previousId: string) => {
+        console.log(`[DEV] Mixpanel alias: ${userId} (previous: ${previousId})`);
+        return true;
+    },
+    people: {
+        set: (userId: string, properties: any) => {
+            console.log(`[DEV] Mixpanel people.set for ${userId}:`, properties);
+            return true;
+        },
+    },
+};
+
 class Analytics {
     private static instance: Analytics;
-    private mixpanel: ReturnType<typeof Mixpanel.init> | undefined;
+    private mixpanel: ReturnType<typeof Mixpanel.init> | any;
     private id: string | undefined;
 
     private constructor() {
@@ -58,6 +82,13 @@ class Analytics {
     }
 
     private enable() {
+        // 开发环境使用模拟客户端
+        if (isDev) {
+            console.log('开发模式：使用模拟 Mixpanel 客户端');
+            this.mixpanel = mockMixpanelClient;
+            return;
+        }
+
         try {
             this.mixpanel = Mixpanel.init(import.meta.env.VITE_MIXPANEL_TOKEN || '');
             const settings = PersistentStorage.USER_METADATA.read();
@@ -81,6 +112,8 @@ class Analytics {
                 ...data,
             };
             this.mixpanel.track(event, eventData, callback);
+        } else if (isDev) {
+            console.log(`[DEV] Analytics disabled, would track: ${event}`, data);
         }
     }
 
@@ -107,6 +140,8 @@ class Analytics {
                 architecture: process.arch,
                 plan: user.plan,
             });
+        } else if (isDev) {
+            console.log(`[DEV] Analytics disabled, would identify user:`, user);
         }
     }
 
@@ -115,6 +150,8 @@ class Analytics {
             this.mixpanel.people.set(this.id, {
                 ...user,
             });
+        } else if (isDev) {
+            console.log(`[DEV] Analytics disabled, would update user metadata:`, user);
         }
     }
 
