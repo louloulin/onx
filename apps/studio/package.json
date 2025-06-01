@@ -102,7 +102,7 @@
         "@types/js-string-escape": "^1.0.3",
         "@types/lodash": "^4.17.7",
         "@types/node": "^22.8.6",
-        "@types/react": "^18.2.64",
+        "@types/react": "^19.1.6",
         "@types/react-dom": "^18.2.21",
         "@types/shell-quote": "^1.7.5",
         "@types/write-file-atomic": "^4.0.3",
